@@ -64,6 +64,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
+  uint32_t lastStatsTickMs = 0;
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;

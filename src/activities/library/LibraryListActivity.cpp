@@ -1,8 +1,12 @@
 #include "LibraryListActivity.h"
 
+#include <Bitmap.h>
 #include <BoardConfig.h>
+#include <Epub.h>
 #include <FreeInkUIIcon.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -10,11 +14,14 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <Utf8.h>
+#include <Xtc.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 
 #include "CrossPointSettings.h"
+#include "FavoritesStore.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -43,7 +50,29 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
-constexpr int TAB_SLOTS = AUTHOR_TAB + 1;
+constexpr int FAVORITES_TAB = 3;
+constexpr int TAB_SLOTS = FAVORITES_TAB + 1;
+
+std::string titleStemFromPath(const std::string& path) {
+  const size_t slash = path.find_last_of('/');
+  std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+  if (FsHelpers::hasReflowableBookExtension(name) || FsHelpers::hasXtcExtension(name) ||
+      FsHelpers::hasTxtExtension(name) || FsHelpers::hasMarkdownExtension(name)) {
+    const size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) name.resize(dot);
+  }
+  return name;
+}
+
+std::string cacheDirForBook(const std::string& path) {
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    return Epub::findCachePath(path, "/.crosspoint");
+  }
+  if (FsHelpers::hasXtcExtension(path)) {
+    return Xtc(path, "/.crosspoint").getCachePath();
+  }
+  return "";
+}
 
 constexpr bool isDescending(const library::SortOrder order) {
   return order == library::SortOrder::RecentDesc || order == library::SortOrder::TitleDesc ||
@@ -68,6 +97,7 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
 const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
+  if (tab == FAVORITES_TAB) return tr(STR_LIBRARY_TAB_FAVORITES);
   return tr(STR_LIBRARY_TAB_RECENT);
 }
 
@@ -75,9 +105,8 @@ const char* tabLabelFor(const int tab) {
 
 LibraryListActivity::LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiTabListActivity("Library", renderer, mappedInput, true) {
-  // Three short tab labels: a full-slot pill would stretch across a third of
-  // the screen, so cap it at the label plus padding (slots stay put).
-  tabPillMaxPad = 16;
+  // Compact label padding so all four tab labels fit cleanly on 480 px X4.
+  tabPillMaxPad = 10;
 }
 
 void LibraryListActivity::onEnter() {
@@ -154,7 +183,16 @@ int LibraryListActivity::selectedEntry() const {
 // to": the unfiltered Recent sort, newest first. A search result is a flat
 // list the reader narrowed down on purpose, and the ascending toggle asks for
 // oldest-first, which pinned fresh reads would contradict.
+bool LibraryListActivity::isFavoritesTab() const { return activeTabIndex == FAVORITES_TAB; }
+
+bool LibraryListActivity::isFavoritesList() const { return isFavoritesTab() && query.empty(); }
+
+bool LibraryListActivity::isGridMode() const {
+  return SETTINGS.libraryGridView != 0 && !groupsCollapsed && bookRowCount() > 0;
+}
+
 int LibraryListActivity::pinnedCount() const {
+  if (isFavoritesList()) return 0;
   if (openedOnly()) return pinnedTotal;
   if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescending(sortOrder)) return 0;
   return pinnedTotal;
@@ -199,6 +237,38 @@ void LibraryListActivity::resolvePinned() {
     }
   }
   refreshOverlap();
+  resolveFavorites();
+}
+
+void LibraryListActivity::resolveFavorites() {
+  const auto& favs = FAVORITES.getPaths();
+  favoriteCount = static_cast<uint8_t>(std::min(favs.size(), FavoritesStore::MAX_FAVORITES));
+  for (int i = 0; i < favoriteCount; i++) favoriteOrdinals[i] = 0xFFFF;
+  if (favoriteCount == 0 || !index.isOpen()) return;
+
+  library::BookIdentity identities[library::LibraryIndexFile::MAX_IDENTITY_LOOKUPS];
+  uint16_t ascRows[library::LibraryIndexFile::MAX_IDENTITY_LOOKUPS];
+  for (uint8_t offset = 0; offset < favoriteCount; offset += library::LibraryIndexFile::MAX_IDENTITY_LOOKUPS) {
+    const uint8_t batch =
+        static_cast<uint8_t>(std::min<int>(library::LibraryIndexFile::MAX_IDENTITY_LOOKUPS, favoriteCount - offset));
+    for (uint8_t k = 0; k < batch; k++) {
+      const std::string& path = favs[static_cast<size_t>(offset + k)];
+      identities[k].pathHash = library::clixPathHash(path.data(), path.size());
+      identities[k].fileSize = 0;
+      HalFile file;
+      if (Storage.openFileForRead("LIB", path.c_str(), file)) {
+        identities[k].fileSize = static_cast<uint32_t>(file.fileSize());
+      }
+      ascRows[k] = 0xFFFF;
+    }
+    if (index.recentRowsFor(identities, batch, ascRows)) {
+      for (uint8_t k = 0; k < batch; k++) {
+        if (ascRows[k] != 0xFFFF) {
+          favoriteOrdinals[offset + k] = index.ordinalForRow(library::SortOrder::RecentAsc, ascRows[k]);
+        }
+      }
+    }
+  }
 }
 
 void LibraryListActivity::refreshOverlap() {
@@ -215,20 +285,11 @@ void LibraryListActivity::refreshOverlap() {
 
 void LibraryListActivity::openSelectedBook() {
   std::string path;
-  if (selectedEntry() < pinnedCount()) {
-    const RecentBook* book = storeBook(selectedEntry());
-    if (!book) return;
-    path = book->path;
-  } else {
-    if (!index.isOpen()) return;
-    const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(selectedEntry())));
-    if (ordinal == 0xFFFF) return;
-
-    library::ClixRecord record{};
-    if (!index.readRecord(ordinal, record) || !index.readPath(record, path)) {
-      LOG_ERR("LIB", "cannot resolve path for row %d", selectedEntry());
-      return;
-    }
+  std::string title;
+  std::string author;
+  if (!resolveEntryDetails(selectedEntry(), path, title, author) || path.empty()) {
+    LOG_ERR("LIB", "cannot resolve path for row %d", selectedEntry());
+    return;
   }
   openBookByPath(path);
 }
@@ -258,70 +319,81 @@ void LibraryListActivity::activateIndex(const int index) {
 bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!query.empty() || !groupable()); }
 
 void LibraryListActivity::onRowLongPress(const int index) {
-  if (isRecentSort(sortOrder)) {
-    showRecentBookOptions(index);
-  } else if (deleteEligible()) {
-    promptDeleteBook(index);
-  } else if (!groupsCollapsed && groupable()) {
-    collapseGroups(index);
+  if (!groupsCollapsed && listCount() > 0) {
+    showBookOptions(index);
   } else {
     activateIndex(index);
   }
 }
 
-// Recent-shelf long-press menu (button hold and touch long-press). The first
-// rows may come from RecentBooksStore; the rest are index rows sorted by
-// modification time. Only store rows can be removed from recents.
-void LibraryListActivity::showRecentBookOptions(const int entry) {
+void LibraryListActivity::showBookOptions(const int entry) {
   if (entry < 0 || entry >= listCount()) return;
 
   std::string path;
   std::string title;
-  const bool isStoreRow = entry < pinnedCount();
-  if (isStoreRow) {
-    const RecentBook* book = storeBook(entry);
-    if (!book) return;
-    path = book->path;
-    title = book->title;
-  } else {
-    if (!index.isOpen()) return;
-    const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
-    library::ClixRecord record{};
-    std::string author;
-    if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readPath(record, path) ||
-        !rowTextFor(entry, title, author)) {
-      LOG_ERR("LIB", "cannot resolve Recent row %d", entry);
-      return;
-    }
+  std::string author;
+  if (!resolveEntryDetails(entry, path, title, author) || path.empty()) {
+    LOG_ERR("LIB", "cannot resolve options row %d", entry);
+    return;
   }
 
-  const char* STORE_OPTIONS[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
-  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+  const bool isStoreRow = isRecentSort(sortOrder) && entry < pinnedCount();
+  const bool isFav = FAVORITES.isFavorite(path);
+  enum class RowOption { Open, ToggleFavorite, ToggleGrid, RemoveRecent, Delete, Rebuild };
+  const char* options[6];
+  std::array<RowOption, 6> actions{};
+  int optCount = 0;
+
+  options[optCount] = tr(STR_OPEN);
+  actions[optCount++] = RowOption::Open;
+  options[optCount] = isFav ? tr(STR_REMOVE_FROM_FAVORITES) : tr(STR_ADD_TO_FAVORITES);
+  actions[optCount++] = RowOption::ToggleFavorite;
+  options[optCount] = tr(STR_TOGGLE_GRID_VIEW);
+  actions[optCount++] = RowOption::ToggleGrid;
+  if (isStoreRow) {
+    options[optCount] = tr(STR_REMOVE_FROM_RECENTS);
+    actions[optCount++] = RowOption::RemoveRecent;
+  }
+  options[optCount] = tr(STR_DELETE);
+  actions[optCount++] = RowOption::Delete;
+  options[optCount] = tr(STR_LIBRARY_REBUILD);
+  actions[optCount++] = RowOption::Rebuild;
+
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 4 : 3, 0,
-                   [this, path, title, isStoreRow](const int choice) {
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), options, optCount, 0,
+                   [this, path, title, actions, optCount](const int choice) {
                      swallowHeldReleases();
-                     switch (choice) {
-                       case 0:
+                     if (choice < 0 || choice >= optCount) return;
+                     switch (actions[choice]) {
+                       case RowOption::Open:
                          openBookByPath(path);
                          break;
-                       case 1:
-                         if (isStoreRow) {
-                           promptRemoveRecentBook(path, title);
-                         } else {
-                           promptDeleteBookByPath(path, title);
+                       case RowOption::ToggleFavorite: {
+                         FAVORITES.toggleFavorite(path);
+                         resolveFavorites();
+                         auto& nav = activeNav();
+                         const int count = listCount();
+                         if (count == 0) {
+                           nav.selected = 0;
+                         } else if (nav.selected > count) {
+                           nav.selected = count;
                          }
+                         requestUpdate();
                          break;
-                       case 2:
-                         if (isStoreRow)
-                           promptDeleteBookByPath(path, title);
-                         else
-                           promptRebuildIndex();
+                       }
+                       case RowOption::ToggleGrid:
+                         SETTINGS.libraryGridView = SETTINGS.libraryGridView ? 0 : 1;
+                         SETTINGS.saveToFile();
+                         requestUpdate();
                          break;
-                       case 3:
-                         if (isStoreRow) promptRebuildIndex();
+                       case RowOption::RemoveRecent:
+                         promptRemoveRecentBook(path, title);
                          break;
-                       default:
+                       case RowOption::Delete:
+                         promptDeleteBookByPath(path, title);
+                         break;
+                       case RowOption::Rebuild:
+                         promptRebuildIndex();
                          break;
                      }
                    });
@@ -435,6 +507,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         LOG_DBG("LIB", "deleting %s", path.c_str());
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
         RECENT_BOOKS.removeByPath(path);  // saves on removal
+        FAVORITES.removeByPath(path);     // saves on removal
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
         rebuildIndex();
       }
@@ -495,13 +568,16 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   closeSwipeDelete();
 #endif
   if (index < 0 || index >= TAB_SLOTS) return;
-  if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
+  if (toggleIfActive && index == activeTab() && index != FAVORITES_TAB) {
+    descendingTabs ^= static_cast<uint8_t>(1u << index);
+  }
   sortOrder = orderForTab(index, descendingTabs);
   // The filter and the overlap rows hold positions in the old order, so they
   // must be rebuilt.
   applyFilter();
   activeTabIndex = index;
   refreshOverlap();
+  resolveFavorites();
   // Tab changes happen only while the bar owns focus. A tab's remembered row
   // must not pull focus back into the list after the switch.
   auto& nav = activeNav();
@@ -519,12 +595,13 @@ int LibraryListActivity::activeTab() const { return activeTabIndex; }
 const char* LibraryListActivity::tabLabel(const int index) const { return tabLabelFor(index); }
 
 fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
-  if (index != activeTab()) return fui::TabIndicator::None;
+  if (index != activeTab() || index == FAVORITES_TAB) return fui::TabIndicator::None;
   return isDescending(sortOrder) ? fui::TabIndicator::Down : fui::TabIndicator::Up;
 }
 
 int LibraryListActivity::bookRowCount() const {
   if (!query.empty()) return static_cast<int>(filteredCount);
+  if (isFavoritesTab()) return static_cast<int>(FAVORITES.count());
   if (openedOnly()) return pinnedTotal;
   // Pinned books already in the index are skipped below the pins, not doubled;
   // pinned books the index missed still show, so the difference stays split.
@@ -552,7 +629,9 @@ int LibraryListActivity::rowFor(const int entry) const {
   return row;
 }
 
-bool LibraryListActivity::groupable() const { return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0; }
+bool LibraryListActivity::groupable() const {
+  return !degraded && !isFavoritesList() && !isRecentSort(sortOrder) && bookRowCount() > 0;
+}
 
 uint32_t LibraryListActivity::titleInitialFor(const int entry) {
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -718,35 +797,85 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
   static_cast<LibraryListActivity*>(user)->promptRebuildIndex();
 }
 
-// Title and author for one entry, read straight from the index. Only ever
-// called for rows about to be drawn, so at most a screenful of strings exists
-// at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::resolveEntryDetails(const int entry, std::string& path, std::string& title,
+                                              std::string& author, std::string* fileName, std::string* coverBmpPath) {
+  path.clear();
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (coverBmpPath) coverBmpPath->clear();
+
+  if (isFavoritesList()) {
+    const auto& favs = FAVORITES.getPaths();
+    if (entry < 0 || entry >= static_cast<int>(favs.size())) return false;
+    path = favs[static_cast<size_t>(entry)];
+    if (fileName) *fileName = path;
+    for (const auto& rb : RECENT_BOOKS.getBooks()) {
+      if (rb.path == path) {
+        title = rb.title;
+        author = rb.author;
+        if (coverBmpPath) *coverBmpPath = rb.coverBmpPath;
+        break;
+      }
+    }
+    if (title.empty() && index.isOpen() && entry < favoriteCount && favoriteOrdinals[entry] != 0xFFFF) {
+      library::ClixRecord record{};
+      if (index.readRecord(favoriteOrdinals[entry], record)) {
+        if (!index.readAuthor(record, author)) author.clear();
+        if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
+      }
+    }
+    if (title.empty()) title = titleStemFromPath(path);
+    if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
+    if (coverBmpPath && coverBmpPath->empty()) {
+      const std::string cacheDir = cacheDirForBook(path);
+      if (!cacheDir.empty()) *coverBmpPath = cacheDir + "/thumb_[HEIGHT].bmp";
+    }
+    return true;
+  }
+
   if (entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
     if (!book) return false;
+    path = book->path;
     title = book->title;
     author = book->author;
     if (fileName) *fileName = book->path;
+    if (coverBmpPath) *coverBmpPath = book->coverBmpPath;
     return true;
   }
+
+  if (!index.isOpen()) return false;
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
   library::ClixRecord record{};
   if (ordinal != 0xFFFF && index.readRecord(ordinal, record)) {
-    // The build already decided both fields — from the book's own metadata when
-    // it has any, and with one spelling chosen per author across the library.
-    // Re-parsing the name here would throw that away, and only works while the
-    // name still looks like "Title - Author".
+    index.readPath(record, path);
     if (!index.readAuthor(record, author)) author.clear();
-    // The stored title when the book gave one, the filename otherwise.
     if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
     if (fileName) index.readName(record, *fileName);
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
+  if (coverBmpPath && !path.empty()) {
+    for (const auto& rb : RECENT_BOOKS.getBooks()) {
+      if (rb.path == path && !rb.coverBmpPath.empty()) {
+        *coverBmpPath = rb.coverBmpPath;
+        break;
+      }
+    }
+    if (coverBmpPath->empty()) {
+      const std::string cacheDir = cacheDirForBook(path);
+      if (!cacheDir.empty()) *coverBmpPath = cacheDir + "/thumb_[HEIGHT].bmp";
+    }
+  }
   return true;
+}
+
+// Title and author for one entry, read straight from the index. Only ever
+// called for rows about to be drawn, so at most a screenful of strings exists
+// at once.
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+  std::string path;
+  return resolveEntryDetails(entry, path, title, author, fileName);
 }
 
 bool LibraryListActivity::handleCustomInput() {
@@ -774,13 +903,9 @@ bool LibraryListActivity::handleButtons() {
   // the freshly opened confirmation and select its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
     if (tabsFocused()) {
-      if (!degraded) toggleSortDirection();
-    } else if (isRecentSort(sortOrder)) {
-      showRecentBookOptions(selectedEntry());
-    } else if (deleteEligible()) {
-      if (count > 0) promptDeleteBook(selectedEntry());
-    } else if (!groupsCollapsed && groupable()) {
-      collapseGroups(selectedEntry());
+      if (!degraded && !isFavoritesTab()) toggleSortDirection();
+    } else if (!groupsCollapsed && count > 0) {
+      showBookOptions(selectedEntry());
     } else {
       activateIndex(selectedEntry());
     }
@@ -810,6 +935,65 @@ void LibraryListActivity::navigateButtons() {
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
     navigationStartedOnTabs = tabsFocused();
   }
+
+  if (isGridMode()) {
+    if (tabsFocused() || navigationStartedOnTabs) {
+      buttonNavigator.onNextPress([this, count] {
+        if (count > 0) moveRingTo(ringPos() == count ? 1 : ringPos() + 1);
+      });
+      buttonNavigator.onPreviousPress([this, count] {
+        if (degraded && count > 0) moveRingTo(ringPos() <= 1 ? count : ringPos() - 1);
+      });
+      buttonNavigator.onPreviousRelease([this] {
+        if (navigationStartedOnTabs && tabsFocused() && !degraded) openSearch();
+      });
+      buttonNavigator.onNextContinuous([this] {
+        activeNav().selected = 0;
+        stepTab(1);
+      });
+      buttonNavigator.onPreviousContinuous([this] {
+        activeNav().selected = 0;
+        stepTab(-1);
+      });
+    } else {
+      buttonNavigator.onPress({MappedInputManager::Button::ScreenRight}, [this, count] {
+        if (count <= 0) return;
+        const int sel = selectedEntry();
+        moveRingTo(sel + 1 >= count ? 1 : sel + 2);
+      });
+      buttonNavigator.onPress({MappedInputManager::Button::ScreenLeft}, [this] {
+        const int sel = selectedEntry();
+        moveRingTo(sel <= 0 ? 0 : sel);
+      });
+      buttonNavigator.onPress({MappedInputManager::Button::ScreenDown}, [this, count] {
+        if (count <= 0) return;
+        const int sel = selectedEntry();
+        int next = sel + 2;
+        if (next >= count) {
+          next = (sel + 1 < count && (sel % 4) < 2) ? count - 1 : (sel % 2 < count ? sel % 2 : 0);
+        }
+        moveRingTo(next + 1);
+      });
+      buttonNavigator.onPress({MappedInputManager::Button::ScreenUp}, [this] {
+        const int sel = selectedEntry();
+        moveRingTo(sel >= 2 ? sel - 1 : 0);
+      });
+      buttonNavigator.onContinuous({MappedInputManager::Button::ScreenRight, MappedInputManager::Button::ScreenDown},
+                                   [this, count] {
+                                     if (!tabsFocused() && count > 0) {
+                                       moveRingTo(ButtonNavigator::nextPageIndex(selectedEntry(), count, 4) + 1);
+                                     }
+                                   });
+      buttonNavigator.onContinuous({MappedInputManager::Button::ScreenLeft, MappedInputManager::Button::ScreenUp},
+                                   [this, count] {
+                                     if (!tabsFocused() && count > 0) {
+                                       moveRingTo(ButtonNavigator::previousPageIndex(selectedEntry(), count, 4) + 1);
+                                     }
+                                   });
+    }
+    return;
+  }
+
   buttonNavigator.onNextPress([this, count] {
     if (count > 0) moveRingTo(ringPos() == count ? 1 : ringPos() + 1);
   });
@@ -847,7 +1031,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   auto& nav = activeNav();
   const int count = listCount();
   const bool authorGrouped = isAuthorSort(sortOrder);
-  const bool grouped = !isRecentSort(sortOrder);
+  const bool grouped = !isRecentSort(sortOrder) && !isFavoritesList();
 
   fui::ListProps props;
   props.count = static_cast<uint16_t>(count);
@@ -1018,6 +1202,8 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
     const char* message = tr(STR_LIBRARY_NO_RESULTS);
     if (filterFailed) {
       message = tr(STR_LIBRARY_SEARCH_UNAVAILABLE);
+    } else if (isFavoritesList()) {
+      message = tr(STR_LIBRARY_NO_FAVORITES);
     } else if (openedOnly() && index.bookCount() > 0) {
       message = tr(STR_LIBRARY_NO_OPENED);
     } else if (query.empty()) {
@@ -1060,14 +1246,10 @@ const char* LibraryListActivity::headerTitle() const {
 void LibraryListActivity::drawHoldHelp() const {
   if (mappedInput.hasTouch() || groupsCollapsed) return;
   const char* help = nullptr;
-  if (tabsFocused() && !degraded)
+  if (tabsFocused() && !degraded && !isFavoritesTab())
     help = tr(STR_LIBRARY_HOLD_SORT);
-  else if (!tabsFocused() && isRecentSort(sortOrder) && listCount() > 0)
-    help = tr(STR_LIBRARY_HOLD_OPTIONS);  // recent rows: hold opens the row menu
-  else if (!tabsFocused() && deleteEligible() && listCount() > 0)
-    help = tr(STR_HOLD_OPEN_TO_DELETE);
-  else if (!tabsFocused() && groupable())
-    help = tr(STR_LIBRARY_HOLD_GROUPS);
+  else if (!tabsFocused() && listCount() > 0)
+    help = tr(STR_LIBRARY_HOLD_OPTIONS);
   if (!help) return;
 
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -1079,10 +1261,141 @@ void LibraryListActivity::drawHoldHelp() const {
                    Rect{left + SIDE_PADDING, y, renderer.getScreenWidth() / 2 - left - SIDE_PADDING, lineHeight}, help);
 }
 
+void LibraryListActivity::renderCoverGrid() {
+  renderer.clearScreen();
+
+  const Rect contentArea = UITheme::getContentArea(renderer);
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), headerTitle());
+
+  int gridTop = contentArea.y + metrics.topPadding + metrics.headerHeight + 6;
+  if (!degraded) {
+    const int tabY = contentArea.y + metrics.topPadding + metrics.headerHeight + 2;
+    const int tabH = 38;
+    const int tabX = contentArea.x + SIDE_PADDING;
+    const int tabW = contentArea.width - 2 * SIDE_PADDING;
+    const int slotW = tabW / TAB_SLOTS;
+    for (int t = 0; t < TAB_SLOTS; t++) {
+      const int sx = tabX + t * slotW;
+      const char* label = tabLabelFor(t);
+      const bool active = (t == activeTabIndex);
+      const EpdFontFamily::Style style = active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      const int labelW = renderer.getTextWidth(SMALL_FONT_ID, label, style);
+      const int textX = sx + std::max(4, (slotW - labelW) / 2);
+      const int textY = tabY + (tabH - renderer.getLineHeight(SMALL_FONT_ID)) / 2;
+      if (active && tabsFocused()) {
+        renderer.fillRect(sx + 2, tabY + 2, slotW - 4, tabH - 6, true);
+        renderer.drawText(SMALL_FONT_ID, textX, textY, label, false, style);
+      } else if (active) {
+        renderer.drawRect(sx + 2, tabY + 2, slotW - 4, tabH - 4, true);
+        renderer.fillRect(sx + 2, tabY + tabH - 4, slotW - 4, 3, true);
+        renderer.drawText(SMALL_FONT_ID, textX, textY, label, true, style);
+      } else {
+        renderer.drawText(SMALL_FONT_ID, textX, textY, label, true, style);
+      }
+    }
+    renderer.drawLine(contentArea.x, tabY + tabH, contentArea.x + contentArea.width, tabY + tabH, true);
+    gridTop = tabY + tabH + 8;
+  }
+
+  const int readoutH = renderer.getLineHeight(SMALL_FONT_ID) + 6;
+  const int gridBottom = contentArea.y + contentArea.height - metrics.buttonHintsHeight - readoutH - 6;
+  const int gridX = contentArea.x + SIDE_PADDING;
+  const int gridW = contentArea.width - 2 * SIDE_PADDING;
+  const int gridH = std::max(120, gridBottom - gridTop);
+
+  constexpr int GAP_X = 12;
+  constexpr int GAP_Y = 12;
+  const int cardW = (gridW - GAP_X) / 2;
+  const int cardH = (gridH - GAP_Y) / 2;
+
+  const int count = bookRowCount();
+  const int sel = std::clamp(selectedEntry(), 0, std::max(0, count - 1));
+  const int pageStart = (sel / 4) * 4;
+
+  std::string path;
+  std::string title;
+  std::string author;
+  std::string coverBmpPath;
+
+  for (int slot = 0; slot < 4; slot++) {
+    const int entry = pageStart + slot;
+    if (entry >= count) break;
+    const int col = slot % 2;
+    const int row = slot / 2;
+    const int cx = gridX + col * (cardW + GAP_X);
+    const int cy = gridTop + row * (cardH + GAP_Y);
+    const bool selected = (!tabsFocused() && entry == sel);
+
+    if (!resolveEntryDetails(entry, path, title, author, nullptr, &coverBmpPath)) continue;
+
+    bool coverDrawn = false;
+    if (!coverBmpPath.empty()) {
+      std::string candidateBmp = UITheme::getCoverThumbPath(coverBmpPath, metrics.homeCoverHeight);
+      if (!Storage.exists(candidateBmp.c_str())) {
+        const size_t slash = candidateBmp.find_last_of('/');
+        if (slash != std::string::npos) {
+          candidateBmp = candidateBmp.substr(0, slash) + "/cover.bmp";
+        }
+      }
+      HalFile bmpFile;
+      if (Storage.openFileForRead("LIB", candidateBmp, bmpFile)) {
+        Bitmap bitmap(bmpFile);
+        if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+          const int titleH = renderer.getLineHeight(SMALL_FONT_ID) + 8;
+          const int artW = std::max(24, cardW - 12);
+          const int artH = std::max(24, cardH - 12 - titleH);
+          coverDrawn = renderer.drawBitmap(bitmap, cx + 6, cy + 6, artW, artH);
+        }
+      }
+    }
+
+    if (coverDrawn) {
+      const std::string shortTitle = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), cardW - 14, EpdFontFamily::BOLD);
+      const int ty = cy + cardH - renderer.getLineHeight(SMALL_FONT_ID) - 6;
+      renderer.drawText(SMALL_FONT_ID, cx + 7, ty, shortTitle.c_str(), true, EpdFontFamily::BOLD);
+    } else {
+      renderer.drawRect(cx + 6, cy + 6, cardW - 12, cardH - 12, true);
+      const auto titleLines = renderer.wrappedText(UI_10_FONT_ID, title.c_str(), cardW - 22, 4, EpdFontFamily::BOLD);
+      const int lineH = renderer.getLineHeight(UI_10_FONT_ID);
+      int ty = cy + 18 + std::max(0, (cardH - 72 - static_cast<int>(titleLines.size()) * lineH) / 2);
+      for (const auto& line : titleLines) {
+        const int lw = renderer.getTextWidth(UI_10_FONT_ID, line.c_str(), EpdFontFamily::BOLD);
+        renderer.drawText(UI_10_FONT_ID, cx + std::max(8, (cardW - lw) / 2), ty, line.c_str(), true,
+                          EpdFontFamily::BOLD);
+        ty += lineH;
+      }
+      if (!author.empty()) {
+        const std::string shortAuthor =
+            renderer.truncatedText(SMALL_FONT_ID, author.c_str(), cardW - 22, EpdFontFamily::REGULAR);
+        const int aw = renderer.getTextWidth(SMALL_FONT_ID, shortAuthor.c_str(), EpdFontFamily::REGULAR);
+        renderer.drawText(SMALL_FONT_ID, cx + std::max(8, (cardW - aw) / 2), cy + cardH - renderer.getLineHeight(SMALL_FONT_ID) - 14,
+                          shortAuthor.c_str(), true, EpdFontFamily::REGULAR);
+      }
+    }
+
+    if (FAVORITES.isFavorite(path)) {
+      const int bx = cx + cardW - 22;
+      const int by = cy + 6;
+      renderer.fillRect(bx, by, 16, 16, true);
+      renderer.drawText(SMALL_FONT_ID, bx + 4, by - 1, "*", false, EpdFontFamily::BOLD);
+    }
+
+    renderer.drawRect(cx, cy, cardW, cardH, selected ? 4 : 1, true);
+  }
+
+  drawFooter();
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
 // OptionPopup is a self-contained modal: it owns the whole frame (hints
 // included) whenever it is up, mirroring the FileBrowser pattern.
 void LibraryListActivity::render(RenderLock&& lock) {
   if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (isGridMode()) {
+    renderCoverGrid();
+    return;
+  }
   UiTabListActivity::render(std::move(lock));
 }
 

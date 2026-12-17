@@ -44,11 +44,13 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "FavoritesStore.h"
 #include "KOReaderCredentialStore.h"
 #include "LcpPassphraseStore.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
+#include "ReadingStatsStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "WifiCredentialStore.h"
@@ -617,6 +619,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   // it visible until the first useful reader or home paint replaces it.
   APP_STATE.showBootScreen = false;
 
+  READING_STATS.saveIfDirty();
   APP_STATE.saveToFile();
 
   activityManager.goToSleep(fromTimeout);
@@ -794,11 +797,17 @@ void setup() {
   if (gpio.hasTouch()) {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
+#ifdef CROSSPOINT_DEFAULT_LANG_IT
+  SETTINGS.language = static_cast<uint8_t>(I18n::languageFromCode("IT"));
+  SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
+#endif
   SETTINGS.loadFromFile();
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
   RECENT_BOOKS.loadFromFile();
+  READING_STATS.loadFromFile();
+  FAVORITES.loadFromFile();
   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
   KOREADER_STORE.loadFromFile();
   OPDS_STORE.loadFromFile();

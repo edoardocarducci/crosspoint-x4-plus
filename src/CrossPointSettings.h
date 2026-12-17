@@ -255,6 +255,14 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     QUICK_RESUME_SLEEP_SCREEN_COUNT
   };
 
+  enum FOCUS_READING_LEVEL {
+    FOCUS_OFF = 0,
+    FOCUS_LIGHT = 1,
+    FOCUS_MEDIUM = 2,
+    FOCUS_STRONG = 3,
+    FOCUS_READING_LEVEL_COUNT
+  };
+
   // Sleep screen settings
   uint8_t sleepScreen = DARK;
   // Night mode: inverted output polarity, applied to every activity per
@@ -371,8 +379,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t embeddedStyle = 1;
   // Book-embedded @font-face fonts (PublisherFonts); PSRAM boards only.
   uint8_t publisherFonts = 1;
-  // Focus Reading - emphasizes the first part of words with bold
-  uint8_t focusReadingEnabled = 0;
+  // Focus Reading - emphasizes the first part of words with bold (0=Off, 1=Light, 2=Medium, 3=Strong)
+  uint8_t focusReadingEnabled = FOCUS_OFF;
+  // Bold Text Boost - renders body text using bold weight for higher contrast without frontlight
+  uint8_t boldTextBoost = 0;
+  // Full anti-ghosting refresh automatically on chapter transition
+  uint8_t fullRefreshOnChapterChange = 1;
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
@@ -401,6 +413,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t libraryUseMetadata = 1;
   // Library Recent tab lists only opened books, without the by-arrival list below them (0 = off, 1 = on)
   uint8_t libraryRecentOpenedOnly = 0;
+  // Library view mode: 0 = list, 1 = 2x2 cover grid
+  uint8_t libraryGridView = 0;
   // Remove a book from the Recent Books list when its End-of-Book screen is reached (0 = off, 1 = on)
   uint8_t removeReadBooksFromRecents = 0;
   // Move epub to /Read/ folder on SD card when finished (0 = disabled, 1 = enabled)

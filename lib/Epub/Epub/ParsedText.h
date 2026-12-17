@@ -99,7 +99,8 @@ class ParsedText {
   uint8_t wordSpacingPercent = 100;
   uint8_t paragraphIndentSpaces;
   bool hyphenationEnabled;
-  bool focusReadingEnabled;
+  uint8_t focusReadingLevel;
+  bool boldTextBoost;
   bool isNaturalAlign;
   bool hasRtlWord;
   bool hasComplexWord = false;
@@ -147,12 +148,14 @@ class ParsedText {
   std::vector<uint16_t> calculateWordWidths(const GfxRenderer& renderer, int fontId);
 
  public:
-  explicit ParsedText(const bool hyphenationEnabled = false, const bool focusReadingEnabled = false,
-                      const BlockStyle& blockStyle = BlockStyle(), const uint8_t paragraphIndentSpaces = 2)
+  explicit ParsedText(const bool hyphenationEnabled = false, const uint8_t focusReadingLevel = 0,
+                      const BlockStyle& blockStyle = BlockStyle(), const uint8_t paragraphIndentSpaces = 2,
+                      const bool boldTextBoost = false)
       : blockStyle(blockStyle),
         paragraphIndentSpaces(paragraphIndentSpaces),
         hyphenationEnabled(hyphenationEnabled),
-        focusReadingEnabled(focusReadingEnabled),
+        focusReadingLevel(focusReadingLevel),
+        boldTextBoost(boldTextBoost),
         isNaturalAlign(false),
         hasRtlWord(false) {}
   ~ParsedText() = default;

@@ -49,6 +49,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_PAGES_1, StrId::STR_PAGES_5, StrId::STR_PAGES_10, StrId::STR_PAGES_15,
                           StrId::STR_PAGES_30, StrId::STR_NEVER},
                          "refreshFrequency", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Toggle(StrId::STR_FULL_REFRESH_CHAPTER, &CrossPointSettings::fullRefreshOnChapterChange,
+                           "fullRefreshOnChapterChange", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
                          StrId::STR_CAT_DISPLAY));
   if (!BoardConfig::hasTouch()) {
@@ -110,7 +112,11 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          "publisherFonts", StrId::STR_CAT_READER)
            .withTextSettings());
 #endif
-  emit(SettingInfo::Toggle(StrId::STR_FOCUS_READING, &CrossPointSettings::focusReadingEnabled, "focusReadingEnabled",
+  emit(SettingInfo::Enum(StrId::STR_FOCUS_READING, &CrossPointSettings::focusReadingEnabled,
+                         {StrId::STR_STATE_OFF, StrId::STR_FOCUS_LIGHT, StrId::STR_FOCUS_MEDIUM, StrId::STR_FOCUS_STRONG},
+                         "focusReadingEnabled", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Toggle(StrId::STR_BOLD_TEXT_BOOST, &CrossPointSettings::boldTextBoost, "boldTextBoost",
                            StrId::STR_CAT_READER)
            .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_HYPHENATION, &CrossPointSettings::hyphenationEnabled, "hyphenationEnabled",
@@ -218,6 +224,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            "libraryUseMetadata", StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_LIBRARY_RECENT_OPENED_ONLY, &CrossPointSettings::libraryRecentOpenedOnly,
                            "libraryRecentOpenedOnly", StrId::STR_CAT_SYSTEM));
+  emit(SettingInfo::Toggle(StrId::STR_LIBRARY_GRID_VIEW, &CrossPointSettings::libraryGridView, "libraryGridView",
+                           StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_REMOVE_READ_FROM_RECENTS, &CrossPointSettings::removeReadBooksFromRecents,
                            "removeReadBooksFromRecents", StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_MOVE_FINISHED_TO_READ, &CrossPointSettings::moveFinishedToReadFolder,

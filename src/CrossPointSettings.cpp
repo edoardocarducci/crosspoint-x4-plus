@@ -203,6 +203,12 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   };
   forEachBaseSetting(visit);
 
+  // Migrate legacy boolean focusReadingEnabled (true -> Medium 45%)
+  if (doc["focusReadingEnabled"].is<bool>()) {
+    focusReadingEnabled = doc["focusReadingEnabled"].as<bool>() ? FOCUS_MEDIUM : FOCUS_OFF;
+    needsResave = true;
+  }
+
   // Keep landscape swapping opt-in when loading older settings.
   if (doc["sideButtonFollowOrientation"].isNull()) {
     sideButtonFollowOrientation = 0;
@@ -369,7 +375,8 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   spec.embeddedStyle = embeddedStyle != 0;
   // Same layout as Display, so switching between them keeps the section cache.
   spec.imageRendering = imageRendering == IMAGES_DISPLAY_BW ? static_cast<uint8_t>(IMAGES_DISPLAY) : imageRendering;
-  spec.focusReadingEnabled = focusReadingEnabled != 0;
+  spec.focusReadingLevel = focusReadingEnabled < FOCUS_READING_LEVEL_COUNT ? focusReadingEnabled : FOCUS_OFF;
+  spec.boldTextBoost = boldTextBoost != 0;
 #if CROSSPOINT_VECTOR_FONTS
   if (spec.embeddedStyle && publisherFonts <= static_cast<uint8_t>(PublisherFonts::All)) {
     spec.publisherFonts = static_cast<PublisherFonts>(publisherFonts);

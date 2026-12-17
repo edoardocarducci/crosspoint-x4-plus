@@ -28,12 +28,15 @@ constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_L
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
     StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_SCREEN_MARGIN};
-constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
+constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_BOLD_TEXT_BOOST,
+                                        StrId::STR_HYPHENATION_NO_PREVIEW,
                                         StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW,
 #if CROSSPOINT_VECTOR_FONTS
                                         StrId::STR_PUBLISHER_FONTS
 #endif
 };
+constexpr StrId FOCUS_READING_IDS[] = {StrId::STR_STATE_OFF, StrId::STR_FOCUS_LIGHT,
+                                       StrId::STR_FOCUS_MEDIUM, StrId::STR_FOCUS_STRONG};
 #if CROSSPOINT_VECTOR_FONTS
 constexpr StrId PUBLISHER_FONTS_IDS[] = {StrId::STR_STATE_OFF, StrId::STR_PUBLISHER_FONTS_ACCENTS,
                                          StrId::STR_PUBLISHER_FONTS_ALL};
@@ -238,14 +241,18 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       case Tab::Layout:
         rowValues_[i] = layoutValueText(i);
         break;
-#if CROSSPOINT_VECTOR_FONTS
       case Tab::Style:
-        if (i == static_cast<int>(StyleRow::PublisherFonts)) {
+        if (i == static_cast<int>(StyleRow::FocusReading)) {
+          const uint8_t v = SETTINGS.focusReadingEnabled;
+          rowValues_[i] = I18N.get(v < std::size(FOCUS_READING_IDS) ? FOCUS_READING_IDS[v] : StrId::STR_STATE_OFF);
+        }
+#if CROSSPOINT_VECTOR_FONTS
+        else if (i == static_cast<int>(StyleRow::PublisherFonts)) {
           const uint8_t v = SETTINGS.publisherFonts;
           rowValues_[i] = I18N.get(v < std::size(PUBLISHER_FONTS_IDS) ? PUBLISHER_FONTS_IDS[v] : StrId::STR_STATE_OFF);
         }
-        break;
 #endif
+        break;
       default:
         break;
     }
@@ -281,9 +288,13 @@ const char* TextSettingsActivity::confirmLabelText() const {
     case Tab::Layout:
       return ringPos() - 1 == static_cast<int>(LayoutRow::ParaSpacing) ? tr(STR_TOGGLE) : tr(STR_SELECT);
     case Tab::Style:
+      if (ringPos() - 1 == static_cast<int>(StyleRow::FocusReading)
 #if CROSSPOINT_VECTOR_FONTS
-      if (ringPos() - 1 == static_cast<int>(StyleRow::PublisherFonts)) return tr(STR_SELECT);
+          || ringPos() - 1 == static_cast<int>(StyleRow::PublisherFonts)
 #endif
+      ) {
+        return tr(STR_SELECT);
+      }
       return tr(STR_TOGGLE);
     default:
       return tr(STR_SELECT);
@@ -503,7 +514,15 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
 void TextSettingsActivity::confirmStyleRow(int row) {
   switch (static_cast<StyleRow>(row)) {
     case StyleRow::FocusReading:
-      SETTINGS.focusReadingEnabled = !SETTINGS.focusReadingEnabled;
+      optionPopup_.show(StrId::STR_FOCUS_READING, FOCUS_READING_IDS, static_cast<int>(std::size(FOCUS_READING_IDS)),
+                        SETTINGS.focusReadingEnabled, [](int idx) {
+                          SETTINGS.focusReadingEnabled = static_cast<uint8_t>(idx);
+                          SETTINGS.saveToFile();
+                        });
+      requestUpdate();
+      return;
+    case StyleRow::BoldTextBoost:
+      SETTINGS.boldTextBoost = !SETTINGS.boldTextBoost;
       break;
     case StyleRow::Hyphenation:
       SETTINGS.hyphenationEnabled = !SETTINGS.hyphenationEnabled;
@@ -534,8 +553,8 @@ void TextSettingsActivity::confirmStyleRow(int row) {
 
 bool TextSettingsActivity::styleRowChecked(int row) const {
   switch (static_cast<StyleRow>(row)) {
-    case StyleRow::FocusReading:
-      return SETTINGS.focusReadingEnabled;
+    case StyleRow::BoldTextBoost:
+      return SETTINGS.boldTextBoost;
     case StyleRow::Hyphenation:
       return SETTINGS.hyphenationEnabled;
     case StyleRow::EmbeddedStyle:

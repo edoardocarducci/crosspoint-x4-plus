@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "FavoritesStore.h"
 #include "RecentBooksStore.h"
 #include "activities/UiTabListActivity.h"
 #include "components/OptionPopup.h"
@@ -80,8 +81,9 @@ class LibraryListActivity final : public UiTabListActivity {
   void openBookByPath(const std::string& path);
   void promptRebuildIndex();
   void resetAfterRebuild();
-  // Recent-row long-press menu: open / remove from recents / delete / rebuild.
-  void showRecentBookOptions(int entry);
+  // Recent-row / book options modal: open / favorite / grid / delete / rebuild.
+  void showBookOptions(int entry);
+  void showRecentBookOptions(int entry) { showBookOptions(entry); }
   void promptRemoveRecentBook(const std::string& path, const std::string& title);
   // Long-press delete owns the gesture where grouping does not apply: the
   // Recent sort, degraded lists, and any active search result.
@@ -104,9 +106,14 @@ class LibraryListActivity final : public UiTabListActivity {
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Data
+  bool isFavoritesTab() const;
+  bool isFavoritesList() const;
+  bool isGridMode() const;
   void applyFilter();
   int bookRowCount() const;
   int rowFor(int entry) const;
+  bool resolveEntryDetails(int entry, std::string& path, std::string& title, std::string& author,
+                           std::string* fileName = nullptr, std::string* coverBmpPath = nullptr);
   // fileName, when asked for, is the on-card name the row's icon derives from
   // (the display title may come from metadata and carry no extension).
   bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr);
@@ -114,6 +121,7 @@ class LibraryListActivity final : public UiTabListActivity {
   bool buildGroupStarts();
   int groupForBook(int bookEntry) const;
   bool groupable() const;
+  void renderCoverGrid();
 
   // Screen building
   void buildHeader(UiScreen& screen);
@@ -141,6 +149,7 @@ class LibraryListActivity final : public UiTabListActivity {
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
   void resolvePinned();
+  void resolveFavorites();
   // Direction-space translation of the matched rows. Call on sort toggles.
   void refreshOverlap();
 
@@ -187,8 +196,10 @@ class LibraryListActivity final : public UiTabListActivity {
   // ascending, so unpinned entries map to sort rows with a <=10-step walk.
   uint16_t pinnedAscRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
   uint16_t overlapRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
+  uint16_t favoriteOrdinals[FavoritesStore::MAX_FAVORITES] = {};
   uint8_t pinnedTotal = 0;
   uint8_t overlapCount = 0;
+  uint8_t favoriteCount = 0;
 
   bool lockNextConfirmRelease = false;
   bool lockNextBackRelease = false;

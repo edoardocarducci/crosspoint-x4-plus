@@ -260,6 +260,7 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
     } else {
       parser->setTextSpacing(SETTINGS.getCharacterSpacing(), SETTINGS.wordSpacing);
       parser->setParagraphIndentSpaces(SETTINGS.paragraphIndentSpaces);
+      parser->setBoldTextBoost(SETTINGS.boldTextBoost != 0);
       ok = parser->parseAndBuildPages();  // closes the file on both outcomes
     }
   }

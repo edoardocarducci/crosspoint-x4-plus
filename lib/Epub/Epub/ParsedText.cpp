@@ -465,6 +465,9 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   if (word.empty()) return;
 
   EpdFontFamily::Style baseStyle = fontStyle;
+  if (boldTextBoost) {
+    baseStyle = static_cast<EpdFontFamily::Style>(baseStyle | EpdFontFamily::BOLD);
+  }
   if (underline) {
     baseStyle = static_cast<EpdFontFamily::Style>(baseStyle | EpdFontFamily::UNDERLINE);
   }
@@ -581,7 +584,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
 
   // Already-bold text should stay fully bold; focus splitting would make its suffix regular later.
   // Complex-script words never take a focus split: each half would shape on its own.
-  if (!this->focusReadingEnabled || (baseStyle & EpdFontFamily::BOLD) != 0 || scan.complexScript) {
+  if (this->focusReadingLevel == 0 || (baseStyle & EpdFontFamily::BOLD) != 0 || scan.complexScript) {
     if (auto breakOffsets = explicitHyphenBreakByteOffsets(word, effectiveAttachToPrevious); !breakOffsets.empty()) {
       ensureTokenCapacity(breakOffsets.size() + 1);
       bool firstToken = true;
@@ -643,9 +646,9 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
         charCount++;
       }
 
-      // Target 45% for 1-bold at 4 chars and 3-bold at 7 chars with floor truncation
-      constexpr size_t FOCUS_READING_PERCENT = 45;
-      size_t targetBoldChars = (charCount * FOCUS_READING_PERCENT) / 100;
+      // Level 1 = 35% (Light), 2 = 45% (Medium), 3 = 55% (Strong)
+      const size_t focusPercent = (this->focusReadingLevel <= 1) ? 35 : (this->focusReadingLevel == 2 ? 45 : 55);
+      size_t targetBoldChars = (charCount * focusPercent) / 100;
       targetBoldChars = std::clamp<size_t>(targetBoldChars, 1, 9);
 
       if (targetBoldChars >= charCount) {
