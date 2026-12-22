@@ -1,4 +1,30 @@
-# CrossPoint Reader
+<p align="center">
+  <img src="./docs/images/banner-x4-plus.jpg" alt="CrossPoint X4-Plus Banner" width="100%" />
+</p>
+
+# CrossPoint X4-Plus (Custom Fork of CrossPoint Reader)
+
+> **Upstream Project Reference:** This repository is a custom fork (`x4-plus` branch) of [**`crosspoint-reader/crosspoint-reader`**](https://github.com/crosspoint-reader/crosspoint-reader) (Copyright © 2025 CrossPoint Reader organization, [MIT License](LICENSE); combined firmware executable licensed under GPLv3 due to wolfSSL). All original architecture, SDK, and upstream credits belong to the CrossPoint Reader community — see the full upstream documentation preserved below.
+
+## What's Added in `x4-plus` (Xteink X4 7-Button Edition)
+
+Built on top of upstream CrossPoint Reader (`[env:x4_custom]` in `platformio.ini`), tailored specifically for the **ESP32-C3 7-button Xteink X4**:
+
+- **Italian-First Build Defaults**: Built-in `en,it` i18n pack (`custom_i18n_builtin_langs = en,it`) with Italian default locale (`-DCROSSPOINT_DEFAULT_LANG_IT=1`) and custom version tag `x4plus`.
+- **Focus Reading Levels & Bold Boost**: Configurable distraction-free Focus Reading modes and Bold Boost rendering adjustments in EPUB text settings (`TextSettingsActivity`, `ParsedText`, `ChapterHtmlSlimParser`).
+- **Reading Stats (`ReadingStatsStore`, `ReadingStatsActivity`)**: Persistent on-device reading session tracking and statistics screen accessible directly from the reader menu.
+- **Favorites & 2×2 Cover Grid (`FavoritesStore`, `LibraryListActivity`)**: Dedicated favorites persistence and a clean 2×2 book cover grid optimized for 7-button navigation.
+- **Anti-Ghosting Chapter Refresh**: Automatic full e-ink refresh at chapter transitions to keep text crisp without manual refreshes.
+
+### Building `x4-plus`
+
+```bash
+pio run -e x4_custom
+```
+
+---
+
+## Upstream Documentation — CrossPoint Reader
 
 [![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)
 
